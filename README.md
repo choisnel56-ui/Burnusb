@@ -1,12 +1,12 @@
-# Efface-Clé
+# Burnusb
 
 Widget Windows pour effacer et reformater des clés USB, en un seul fichier.
 
-![Efface-Clé](docs/apercu.png)
+![Burnusb](docs/apercu.png)
 
 ## Utilisation
 
-1. Double-cliquer sur `EffaceCle.cmd` et accepter la demande d'administrateur.
+1. Double-cliquer sur `Burnusb.cmd` et accepter la demande d'administrateur.
 2. Brancher les clés, les cocher.
 3. Choisir exFAT, NTFS ou FAT32, puis **EFFACER**.
 
