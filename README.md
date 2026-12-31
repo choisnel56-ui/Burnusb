@@ -24,6 +24,24 @@ Clic droit sur le widget : créer un raccourci avec l'icône sur le bureau.
 
 En FAT32, une clé de plus de 32 Go reçoit une partition d'environ 32 Go.
 
-## Format ext4 (Linux)
+## Installer sur un autre PC (Windows 10 ou 11)
 
-Il faut [Cygwin](https://cygwin.com) dans `C:\cygwin64` avec le paquet `e2fsprogs`. Sans lui, le bouton ext4 est grisé. Une clé en ext4 n'est pas lisible sous Windows.
+### 1. Burnusb
+1. Sur la page GitHub : **Code** puis **Download ZIP** (connexion au compte nécessaire tant que le dépôt est privé).
+2. Clic droit sur le ZIP > **Propriétés** > cocher **Débloquer** > OK, puis **Extraire tout** dans `Documents\Burnusb`.
+3. Double-cliquer sur `Burnusb.cmd` et accepter la demande d'administrateur. Si « Windows a protégé votre ordinateur » s'affiche : **Informations complémentaires** > **Exécuter quand même**.
+4. Clic droit sur le widget > **Créer un raccourci sur le bureau**.
+
+Pour exFAT, NTFS et FAT32, il n'y a rien d'autre à installer.
+
+### 2. Format ext4 (facultatif) : Cygwin + e2fsprogs
+1. Télécharger `setup-x86_64.exe` sur <https://cygwin.com>.
+2. Le lancer : **Install from Internet**, dossier `C:\cygwin64` (ne pas le changer), puis choisir un miroir.
+3. Dans la liste des paquets : **View** = **Full**, chercher `e2fsprogs`, choisir la version la plus récente dans la colonne **New**.
+4. **Suivant** jusqu'à la fin, puis relancer Burnusb : le bouton **ext4** n'est plus grisé.
+
+Ou en une seule ligne, depuis PowerShell ouvert dans le dossier du téléchargement :
+
+    .\setup-x86_64.exe -q -P e2fsprogs -R C:\cygwin64 -s https://mirrors.kernel.org/sourceware/cygwin/
+
+Une clé en ext4 n'est pas lisible sous Windows : si Windows propose de la formater, cliquer sur **Annuler**.
