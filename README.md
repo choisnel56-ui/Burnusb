@@ -27,7 +27,7 @@ En FAT32, une clé de plus de 32 Go reçoit une partition d'environ 32 Go.
 ## Installer sur un autre PC (Windows 10 ou 11)
 
 ### 1. Burnusb
-1. Sur la page GitHub : **Code** puis **Download ZIP** (connexion au compte nécessaire tant que le dépôt est privé).
+1. Sur la page GitHub : **Code** puis **Download ZIP**.
 2. Clic droit sur le ZIP > **Propriétés** > cocher **Débloquer** > OK, puis **Extraire tout** dans `Documents\Burnusb`.
 3. Double-cliquer sur `Burnusb.cmd` et accepter la demande d'administrateur. Si « Windows a protégé votre ordinateur » s'affiche : **Informations complémentaires** > **Exécuter quand même**.
 4. Clic droit sur le widget > **Créer un raccourci sur le bureau**.
