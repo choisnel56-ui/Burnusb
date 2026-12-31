@@ -97,6 +97,7 @@ if ($env:CLE -match '^([A-Za-z]):') {
         <RadioButton Content="exFAT" IsChecked="True" GroupName="f"/>
         <RadioButton Content="NTFS" GroupName="f"/>
         <RadioButton Content="FAT32" GroupName="f"/>
+        <RadioButton Name="ext4" Content="ext4" GroupName="f" ToolTip="Pour Linux (illisible sous Windows)"/>
       </UniformGrid>
       <CheckBox Name="complet" Content="Effacement complet (long)" Margin="0,8,0,0"/>
 
@@ -209,6 +210,66 @@ function Update-Liste {
     }
 }
 
+# Outils Linux (Cygwin + paquet e2fsprogs) pour le format ext4
+$cygwin = 'C:\cygwin64'
+$mke2fs = "$cygwin\usr\sbin\mke2fs.exe"
+if (-not (Test-Path $mke2fs)) {
+    $bExt4 = $win.FindName('ext4')
+    $bExt4.IsEnabled = $false
+    $bExt4.ToolTip = 'Il faut Cygwin avec le paquet e2fsprogs'
+    [Windows.Controls.ToolTipService]::SetShowOnDisabled($bExt4, $true)
+}
+
+function Invoke-Outil($exe, $arguments) {
+    $out = [IO.Path]::GetTempFileName()
+    $err = [IO.Path]::GetTempFileName()
+    try {
+        $env:PATH = "$cygwin\bin;$env:PATH"
+        $p = Start-Process $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -ErrorAction Stop
+        $null = $p.Handle
+        while (-not $p.HasExited) {
+            Invoke-Pompe
+            Start-Sleep -Milliseconds 50
+        }
+        [pscustomobject]@{ Code = $p.ExitCode; Texte = @(Get-Content -LiteralPath $out, $err | Where-Object { $_.Trim() }) }
+    } finally {
+        Remove-Item -LiteralPath $out, $err -ErrorAction SilentlyContinue
+    }
+}
+
+# Nom Cygwin du disque : 0 = sda, 1 = sdb... On compare les tailles avant d'ecrire.
+function Get-NomLinux($d) {
+    if ($d.Number -gt 25) { return $null }
+    $nom = 'sd' + [char](97 + $d.Number)
+    $partition = Get-Partition -DiskNumber $d.Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+    if (-not $partition) { return $null }
+    $table = (Invoke-Outil "$cygwin\bin\cat.exe" '/proc/partitions').Texte
+    foreach ($controle in @(@($nom, $d.Size), @("${nom}1", $partition.Size))) {
+        $ligne = $table | Where-Object { ($_.Trim() -split '\s+')[3] -ceq $controle[0] }
+        if (-not $ligne) { return $null }
+        $octets = [double]($ligne.Trim() -split '\s+')[2] * 1024
+        if ([math]::Abs($octets - $controle[1]) -gt 1MB) { return $null }
+    }
+    "/dev/${nom}1"
+}
+
+# Renvoie $null si la partition est bien en ext4, sinon la raison de l'echec
+function Format-Ext4($d) {
+    Update-Disk -Number $d.Number -ErrorAction SilentlyContinue
+    try {
+        $cible = Get-NomLinux $d
+        if (-not $cible) { return 'la clé n''a pas été identifiée avec certitude, rien n''a été formaté.' }
+        # root_owner : le premier utilisateur Linux pourra ecrire sur la cle
+        $r = Invoke-Outil $mke2fs "-t ext4 -F -L CLE -E root_owner=1000:1000,nodiscard $cible"
+        if ($r.Code -ne 0) { return "le formatage ext4 a échoué (code $($r.Code)). $(($r.Texte | Select-Object -Last 2) -join ' ')" }
+        $v = Invoke-Outil "$cygwin\usr\sbin\dumpe2fs.exe" "-h $cible"
+        if ($v.Code -ne 0 -or -not ($v.Texte -match 'volume name:\s+CLE')) { return 'le format ext4 n''est pas présent après l''opération.' }
+        return $null
+    } catch {
+        return "outil ext4 : $($_.Exception.Message)"
+    }
+}
+
 # Renvoie $null si la cle est effacee et reformatee, sinon la raison de l'echec
 function Clear-Cle($d) {
     # Verification de derniere seconde : c'est bien la meme cle ?
@@ -225,13 +286,14 @@ function Clear-Cle($d) {
     $tmp = [IO.Path]::GetTempFileName()
     $sortie = [IO.Path]::GetTempFileName()
     try {
+        $suite = if ($format -eq 'ext4') { 'set id=83 override noerr', 'remove noerr' }
+                 else { "format fs=$format label=CLE quick", 'assign noerr' }
         @(
             "select disk $($d.Number)"
             'attributes disk clear readonly noerr'
             $nettoyage
             $partition
-            "format fs=$format label=CLE quick"
-            'assign noerr'
+            $suite
         ) | Set-Content -LiteralPath $tmp -Encoding ASCII
 
         $p = Start-Process diskpart.exe -ArgumentList "/s `"$tmp`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $sortie -ErrorAction Stop
@@ -249,6 +311,7 @@ function Clear-Cle($d) {
     }
 
     # On ne se fie pas au seul code de retour : la cle doit porter le bon format
+    if ($code -eq 0 -and $format -eq 'ext4') { return (Format-Ext4 $d) }
     if ($code -eq 0) {
         for ($essai = 0; $essai -lt 10; $essai++) {
             Update-Disk -Number $d.Number -ErrorAction SilentlyContinue
