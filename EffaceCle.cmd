@@ -209,12 +209,13 @@ function Update-Liste {
     }
 }
 
+# Renvoie $null si la cle est effacee et reformatee, sinon la raison de l'echec
 function Clear-Cle($d) {
     # Verification de derniere seconde : c'est bien la meme cle ?
     $actuel = Get-Cles | Where-Object {
         $_.Number -eq $d.Number -and $_.UniqueId -eq $d.UniqueId -and $_.Size -eq $d.Size
     }
-    if (-not $actuel) { return $false }
+    if (-not $actuel) { return 'la clé a été débranchée ou remplacée.' }
 
     $nettoyage = if ($complet.IsChecked) { 'clean all' } else { 'clean' }
     $format = ($fs.Children | Where-Object { $_.IsChecked }).Content
@@ -222,23 +223,62 @@ function Clear-Cle($d) {
     $partition = 'create partition primary'
     if ($format -eq 'FAT32' -and $d.Size -gt 32GB) { $partition += ' size=32000' }
     $tmp = [IO.Path]::GetTempFileName()
-    @(
-        "select disk $($d.Number)"
-        'attributes disk clear readonly noerr'
-        $nettoyage
-        $partition
-        "format fs=$format label=CLE quick"
-        'assign'
-    ) | Set-Content -LiteralPath $tmp -Encoding ASCII
+    $sortie = [IO.Path]::GetTempFileName()
+    try {
+        @(
+            "select disk $($d.Number)"
+            'attributes disk clear readonly noerr'
+            $nettoyage
+            $partition
+            "format fs=$format label=CLE quick"
+            'assign noerr'
+        ) | Set-Content -LiteralPath $tmp -Encoding ASCII
 
-    $p = Start-Process diskpart.exe -ArgumentList "/s `"$tmp`"" -WindowStyle Hidden -PassThru
-    $null = $p.Handle
-    while (-not $p.HasExited) {
-        Invoke-Pompe
-        Start-Sleep -Milliseconds 50
+        $p = Start-Process diskpart.exe -ArgumentList "/s `"$tmp`"" -WindowStyle Hidden -PassThru -RedirectStandardOutput $sortie -ErrorAction Stop
+        $null = $p.Handle
+        while (-not $p.HasExited) {
+            Invoke-Pompe
+            Start-Sleep -Milliseconds 50
+        }
+        $texte = @(Get-Content -LiteralPath $sortie -Encoding Oem | Where-Object { $_.Trim() })
+        $code = $p.ExitCode
+    } catch {
+        return "impossible de lancer diskpart : $($_.Exception.Message)"
+    } finally {
+        Remove-Item -LiteralPath $tmp, $sortie -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
-    return ($p.ExitCode -eq 0)
+
+    # On ne se fie pas au seul code de retour : la cle doit porter le bon format
+    if ($code -eq 0) {
+        for ($essai = 0; $essai -lt 10; $essai++) {
+            Update-Disk -Number $d.Number -ErrorAction SilentlyContinue
+            $volume = Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue |
+                Get-Volume -ErrorAction SilentlyContinue | Where-Object FileSystem -eq $format
+            if ($volume) { return $null }
+            Invoke-Pompe
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    $disque = Get-Disk -Number $d.Number -ErrorAction SilentlyContinue
+    if (-not $disque -or $disque.UniqueId -ne $d.UniqueId) { return 'la clé a disparu pendant l''opération.' }
+    if ($disque.IsReadOnly -or ($texte -match 'protég|protected')) { return 'la clé est protégée en écriture.' }
+    $fin = ($texte | Select-Object -Last 2) -join ' '
+    if ($code -eq 0) { return "le format $format n'est pas présent après l'opération. $fin" }
+    return "diskpart a échoué (code $code). $fin"
+}
+
+function Write-Journal($ligne) {
+    try {
+        Add-Content -LiteralPath (Join-Path $dossier 'journal.log') -Encoding UTF8 -Value "$(Get-Date -Format 'dd/MM/yyyy HH:mm')  $ligne"
+    } catch {}
+}
+
+function Show-Echec($texte) {
+    [System.Media.SystemSounds]::Hand.Play()
+    $win.WindowState = 'Normal'
+    [void][Windows.MessageBox]::Show($win,
+        "$texte`n`nNe considère pas ce support comme effacé.", 'Échec', 'OK', 'Error')
 }
 
 function Start-Atelier {
@@ -275,12 +315,14 @@ function Start-Atelier {
     if ($atelier.IsChecked) {
         $atelier.IsEnabled = $false
         $etat.Text = "Effacement en cours... ne débranche rien."
-        if (Clear-Cle $d) {
+        $erreur = Clear-Cle $d
+        if (-not $erreur) {
             $etat.Text = "OK, tu peux retirer : $($d.FriendlyName)"
             [System.Media.SystemSounds]::Asterisk.Play()
         } else {
             $etat.Text = "ÉCHEC : $($d.FriendlyName)"
-            [System.Media.SystemSounds]::Hand.Play()
+            Write-Journal "ÉCHEC  $nom : $erreur"
+            Show-Echec "$nom`n$erreur"
         }
         $atelier.IsEnabled = $true
     } else {
@@ -311,10 +353,17 @@ $bouton.Add_Click({
     $atelier.IsEnabled = $false
     $ok = 0
     $i = 0
+    $echecs = @()
     foreach ($d in $choix) {
         $i++
         $etat.Text = "Effacement $i / $($choix.Count)... ne débranche rien."
-        if (Clear-Cle $d) { $ok++ }
+        $nom = Get-Libelle $d
+        $erreur = Clear-Cle $d
+        if (-not $erreur) { $ok++ }
+        else {
+            $echecs += "$nom`n$erreur"
+            Write-Journal "ÉCHEC  $nom : $erreur"
+        }
     }
     Set-Commandes $true
     $atelier.IsEnabled = $true
@@ -322,7 +371,14 @@ $bouton.Add_Click({
     $script:signature = $null
     Update-Liste
     $etat.Text = "Terminé : $ok réussie(s) sur $($choix.Count)."
-    [System.Media.SystemSounds]::Asterisk.Play()
+    if ($echecs.Count -gt 0) {
+        $etat.Text = "ÉCHEC pour $($echecs.Count) clé(s) sur $($choix.Count)."
+        $script:occupe = $true
+        Show-Echec ($echecs -join "`n`n")
+        $script:occupe = $false
+    } else {
+        [System.Media.SystemSounds]::Asterisk.Play()
+    }
 })
 
 $atelier.Add_Checked({
